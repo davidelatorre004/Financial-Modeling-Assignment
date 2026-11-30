@@ -1,6 +1,11 @@
 """
 app.py - Streamlit interface for the "60/40 -> risk parity correlation switch" strategy.
 
+"Dashboard" design: dark navy sidebar, light grey canvas with white cards, coral as the single
+accent colour. A "Chart style" switch at the top shows either the original matplotlib charts
+("Notebook", identical to the course notebook) or interactive Altair versions ("Interactive",
+built in charts_interactive.py). Calculations are unchanged (strategy.py).
+
 All calculations live in strategy.py (pure functions, no Streamlit). This file only:
   1. reads the parameters from the sidebar,
   2. downloads the data (cached for one day) and runs the backtest,
@@ -22,15 +27,23 @@ import numpy as np
 import pandas as pd
 import streamlit as st
 
+import charts_interactive as ci
 import strategy as s
 
 # After a redeploy, Streamlit Community Cloud reruns app.py with the new code but can keep the OLD
-# strategy.py in memory (modules are imported once per server process). Reload strategy.py whenever
-# the file on disk has changed, so app.py and strategy.py are always the same version.
-_strategy_mtime = os.path.getmtime(s.__file__)
-if getattr(s, '_loaded_mtime', None) != _strategy_mtime:
-    s = importlib.reload(s)
-    s._loaded_mtime = _strategy_mtime
+# local modules in memory (modules are imported once per server process). Reload strategy.py and
+# charts_interactive.py whenever the file on disk has changed, so all files are the same version.
+def _fresh(module):
+    """Return the module, reloaded if its file changed since it was loaded."""
+    mtime = os.path.getmtime(module.__file__)
+    if getattr(module, '_loaded_mtime', None) != mtime:
+        module = importlib.reload(module)
+        module._loaded_mtime = mtime
+    return module
+
+
+s = _fresh(s)
+ci = _fresh(ci)
 
 # ---------------------------------------------------------------------------------------------
 # Page setup and colours (net strategy = coral, everything else = shades of blue)
@@ -46,47 +59,133 @@ C_BAND = 'aliceblue'              # shaded bands
 GITHUB_URL = 'https://github.com/davidelatorre004/Financial-Modeling-Assignment'
 
 # ---------------------------------------------------------------------------------------------
-# Small CSS touches (layout only; the matplotlib charts are not affected)
-#   - mini charts inside the KPI cards get some space from the card border, like the large charts
-#   - the tab bar becomes a row of light-blue "pills"; the selected tab is dark blue with white text
-#   - a small pulsing coral dot marks the Monte Carlo tab (6th tab of the main tab bar, key 'main_tabs')
+# "Dashboard" design - CSS on top of the theme in .streamlit/config.toml (layout only: the
+# calculations and the matplotlib charts are not affected)
+#   - header band in dark navy, matching the sidebar
+#   - KPI cards and chart cards: white, no border, soft shadow, on the light grey canvas
+#   - KPI labels in small caps; numbers with tabular (aligned) digits
+#   - tab bar as a segmented control: grey track, the selected tab is a white "key"
+#   - mini charts inside the KPI cards keep a margin from the card border
+#   - a small pulsing coral dot marks the Monte Carlo tab (6th tab of the main tab bar)
+# Cards are found through the CSS class Streamlit gives to keyed containers: key='card_...' ->
+# class 'st-key-card_...'; the main tab bar has key='main_tabs' -> class 'st-key-main_tabs'.
 # ---------------------------------------------------------------------------------------------
 st.markdown("""
 <style>
-/* KPI cards: leave a margin around the mini chart */
-[data-testid="stMetricChart"] {
+/* ---------- Header band ---------- */
+.hero {
+    background: linear-gradient(135deg, #14213D 0%, #22396A 100%);
+    border-radius: 16px;
+    padding: 28px 32px 22px 32px;
+    margin-bottom: 4px;
+    box-shadow: 0 4px 16px rgba(20, 33, 61, 0.18);
+}
+.hero-eyebrow {
+    color: #FFB59C;                     /* light coral */
+    font-size: 0.75rem;
+    font-weight: 600;
+    letter-spacing: 0.12em;
+    text-transform: uppercase;
+}
+.hero-title {
+    color: #FFFFFF;
+    font-size: 2.3rem;
+    font-weight: 700;
+    line-height: 1.15;
+    margin: 6px 0 8px 0;
+}
+.hero-sub {
+    color: #C9D3E3;
+    font-size: 1.02rem;
+    margin-bottom: 16px;
+}
+.hero-sub b { color: #FFFFFF; }
+.hero-chip {
+    display: inline-block;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.18);
+    border-radius: 999px;
+    color: #E8EDF5;
+    font-size: 0.82rem;
+    margin: 0 6px 6px 0;
+    padding: 3px 12px;
+}
+
+/* ---------- Canvas: light grey page behind the white cards ---------- */
+/* (the theme background is white, so charts, tables and inputs stay white) */
+.stApp,
+[data-testid="stHeader"] {
+    background-color: #F4F6F9;
+}
+
+/* ---------- Cards: white on the grey canvas, shadow instead of border ---------- */
+[data-testid="stMetric"],
+div[class*="st-key-card_"] {
+    background-color: #FFFFFF;
+    border: none !important;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 4px 14px rgba(16, 24, 40, 0.06);
+}
+.stMain [data-testid="stExpander"] details {      /* "How the strategy works" */
+    background-color: #FFFFFF;
+    border: none;
+    box-shadow: 0 1px 2px rgba(16, 24, 40, 0.06), 0 4px 14px rgba(16, 24, 40, 0.06);
+}
+
+/* ---------- KPI cards ---------- */
+[data-testid="stMetricLabel"] p {
+    color: #64748B;
+    font-size: 0.72rem;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+}
+[data-testid="stMetricValue"] {
+    font-variant-numeric: tabular-nums;
+}
+[data-testid="stMetricChart"] {          /* margin around the mini chart */
     margin: 4px 16px 16px 16px;
     width: calc(100% - 32px) !important;
 }
-[data-testid="stMetricChart"] svg {     /* scale the chart to the narrower box instead of overflowing */
+[data-testid="stMetricChart"] svg {      /* scale the chart to the narrower box instead of overflowing */
     width: 100% !important;
     height: auto !important;
 }
-/* Tab bar: pills instead of an underline */
-[data-testid="stTabs"] [role="tablist"] {
-    gap: 8px;
+
+/* ---------- Tab bar: segmented control ---------- */
+.st-key-main_tabs [role="tablist"] {
+    background-color: #E4E9F0;          /* grey track */
+    border-radius: 12px;
+    gap: 4px;
+    padding: 4px;
+    width: fit-content;
+    max-width: 100%;
 }
-[data-testid="stTabs"] [role="tablist"]::after,                 /* grey line under the tab bar */
-[data-testid="stTabs"] .react-aria-SelectionIndicator {         /* underline of the selected tab */
+.st-key-main_tabs [role="tablist"]::after,              /* grey line under the tab bar */
+.st-key-main_tabs .react-aria-SelectionIndicator {      /* underline of the selected tab */
     display: none;
 }
-[data-testid="stTab"] {
-    background-color: #E3EEF9;          /* light blue */
-    border-radius: 8px;
-    padding: 6px 16px;
-    transition: background-color 0.15s;
+.st-key-main_tabs [data-testid="stTab"] {
+    background-color: transparent;
+    border-radius: 9px;
+    padding: 6px 14px;
+    transition: background-color 0.15s, box-shadow 0.15s;
 }
-[data-testid="stTab"]:hover {
-    background-color: #CFE2F3;          /* a little darker on hover */
+.st-key-main_tabs [data-testid="stTab"] p {
+    color: #475569;
+    font-weight: 500;
 }
-[data-testid="stTab"][aria-selected="true"] {
-    background-color: #1F4E79;          /* dark blue */
+.st-key-main_tabs [data-testid="stTab"]:hover p {
+    color: #14213D;
 }
-[data-testid="stTab"][aria-selected="true"] p {
-    color: #FFFFFF;                     /* white text on the selected tab */
+.st-key-main_tabs [data-testid="stTab"][aria-selected="true"] {
+    background-color: #FFFFFF;          /* the selected tab is a white "key" on the track */
+    box-shadow: 0 1px 3px rgba(16, 24, 40, 0.14);
 }
-/* Monte Carlo tab: pulsing coral dot after the label. ".st-key-main_tabs" is the class Streamlit
-   gives to st.tabs(..., key='main_tabs'), so no other tab bar is affected. */
+.st-key-main_tabs [data-testid="stTab"][aria-selected="true"] p {
+    color: #14213D;
+    font-weight: 600;
+}
+/* Monte Carlo tab: pulsing coral dot after the label (6th tab of this tab bar only) */
 .st-key-main_tabs [data-testid="stTab"]:nth-of-type(6)::after {
     content: "";
     display: inline-block;
@@ -220,10 +319,6 @@ def load_data(start, end):
     return s.download_data(start, end)
 
 
-st.title('Correlation-Switch Risk Parity')
-st.markdown(f'A static **{BENCH}** portfolio of SPY and IEI that switches to levered **risk parity** '
-            f'when stocks and bonds hedge each other.')
-
 start, end = st.session_state['start'], st.session_state['end']
 if start >= end:
     st.error('The start date must be before the end date.')
@@ -233,9 +328,11 @@ try:
     data = load_data(start.isoformat(), end.isoformat())
     df = s.run_backtest(data, **params)
 except s.DataError as exc:                                 # known problem: clean message, no traceback
+    st.title('Correlation-Switch Risk Parity')
     st.error(f'Could not run the backtest: {exc}')
     st.stop()
 except Exception as exc:                                   # anything unexpected (e.g. network down)
+    st.title('Correlation-Switch Risk Parity')
     st.error(f'Could not download the data or run the backtest ({type(exc).__name__}). '
              'Please check your connection and try again later.')
     st.stop()
@@ -244,14 +341,30 @@ res = s.summary(df)
 reg = s.regime_stats(df)
 imp = s.implementation_stats(df)
 
-# Badges: assets, sample actually used, course
-st.markdown(
-    ':blue-badge[:material/show_chart: SPY · IEI] '
-    f":blue-badge[:material/calendar_month: {df.index[0]:%d %b %Y} – {df.index[-1]:%d %b %Y}] "
-    f':blue-badge[{len(df):,} trading days] '
-    ':gray-badge[:material/school: Nova SBE · 2270 Financial Modeling]'
-)
-with st.expander('How the strategy works', icon=':material/info:'):
+# Header band: course, title, one-line description, chips with assets and the sample actually used
+st.markdown(f"""
+<div class="hero">
+  <div class="hero-eyebrow">Nova SBE · 2270 Financial Modeling</div>
+  <div class="hero-title">Correlation-Switch Risk Parity</div>
+  <div class="hero-sub">A static <b>{BENCH}</b> portfolio of SPY and IEI that switches to levered
+    <b>risk parity</b> when stocks and bonds hedge each other.</div>
+  <span class="hero-chip">SPY · IEI</span>
+  <span class="hero-chip">{df.index[0]:%d %b %Y} – {df.index[-1]:%d %b %Y}</span>
+  <span class="hero-chip">{len(df):,} trading days</span>
+</div>
+""", unsafe_allow_html=True)
+
+# Explanation (left) and chart style switch (right)
+col_info, col_style = st.columns([3, 1], vertical_alignment='center')
+with col_style:
+    st.segmented_control(
+        'Chart style', ['Notebook', 'Interactive'], default='Notebook', required=True, key='chart_style',
+        help='Notebook: the original matplotlib charts, identical to the course notebook. '
+             'Interactive: the same data with hover values, zoom (mouse wheel, double-click to reset) '
+             'and a clickable legend.')
+INTERACTIVE = st.session_state['chart_style'] == 'Interactive'
+
+with col_info.expander('How the strategy works', icon=':material/info:'):
     st.markdown(
         f"By default the portfolio is a **static {BENCH}** ({100 - EQ_PCT:.0f}% IEI Treasuries 3–7y, "
         f"{EQ_PCT:.0f}% SPY S&P 500), rebalanced daily.  \n"
@@ -341,31 +454,37 @@ k4.metric('Days in risk parity', pct(res['share_rp']), border=True,
 tab_overview, tab_perf, tab_dd, tab_regime, tab_impl, tab_mc = st.tabs(
     ['Overview', 'Performance', 'Drawdowns', 'Regimes & weights', 'Implementation & sensitivity',
      'Monte Carlo'],
-    key='main_tabs')                                       # key -> CSS class used for the pulsing dot
+    key='main_tabs')                                       # key -> CSS class 'st-key-main_tabs' (styling)
 
 # ---- Overview: cumulative return -----------------------------------------------------------
 with tab_overview:
-    with st.container(border=True):                     # card around the chart
+    with st.container(border=True, key='card_cumulative'):  # card around the chart
         st.subheader('Cumulative return (base = 1)')
-        fig, ax = plt.subplots(figsize=(11, 4.8))
-        ax.plot(df['cum_net'], color=C_STRAT, linewidth=2, label='Strategy (net)')
-        ax.plot(df['cum_gross'], '--', color=C_BLUE_DARK, linewidth=1.5,
-                label='Strategy (gross of transaction costs)')
-        ax.plot(df['cum_6040'], color=C_BLUE_MID, linewidth=1.5, label=f'Static {BENCH}')
-        style_axes(ax, 'Value of $1 invested')
-        ax.legend(frameon=False, loc='upper left')
-        show(fig)
+        if INTERACTIVE:  # Altair version (charts_interactive.py)
+            st.altair_chart(ci.cumulative_chart(df, BENCH), width='stretch')
+        else:  # original matplotlib chart
+            fig, ax = plt.subplots(figsize=(11, 4.8))
+            ax.plot(df['cum_net'], color=C_STRAT, linewidth=2, label='Strategy (net)')
+            ax.plot(df['cum_gross'], '--', color=C_BLUE_DARK, linewidth=1.5,
+                    label='Strategy (gross of transaction costs)')
+            ax.plot(df['cum_6040'], color=C_BLUE_MID, linewidth=1.5, label=f'Static {BENCH}')
+            style_axes(ax, 'Value of $1 invested')
+            ax.legend(frameon=False, loc='upper left')
+            show(fig)
         st.caption('All series start at 1 on the first day of the backtest. "Gross" excludes transaction costs '
                    'but includes funding costs; "net" includes both.')
 
-    with st.container(border=True):                     # card around the chart
+    with st.container(border=True, key='card_drawdown'):  # card around the chart
         st.subheader('Drawdown from previous peak')
-        fig, ax = plt.subplots(figsize=(11, 4))
-        ax.plot(100 * df['drawdown_6040'], color=C_BLUE_MID, linewidth=1.5, label=f'Static {BENCH}')
-        ax.plot(100 * df['drawdown_net'], color=C_STRAT, linewidth=1.5, label='Strategy (net)')
-        style_axes(ax, 'Drawdown (%)')
-        ax.legend(frameon=False, loc='lower right')             # bottom right is clear of the 2008-09 trough
-        show(fig)
+        if INTERACTIVE:  # Altair version (charts_interactive.py)
+            st.altair_chart(ci.drawdown_chart(df, BENCH), width='stretch')
+        else:  # original matplotlib chart
+            fig, ax = plt.subplots(figsize=(11, 4))
+            ax.plot(100 * df['drawdown_6040'], color=C_BLUE_MID, linewidth=1.5, label=f'Static {BENCH}')
+            ax.plot(100 * df['drawdown_net'], color=C_STRAT, linewidth=1.5, label='Strategy (net)')
+            style_axes(ax, 'Drawdown (%)')
+            ax.legend(frameon=False, loc='lower right')             # bottom right is clear of the 2008-09 trough
+            show(fig)
 
 # ---- Performance table -------------------------------------------------------------------
 with tab_perf:
@@ -429,21 +548,24 @@ with tab_dd:
 
 # ---- Regimes: correlation signal and portfolio weights -------------------------------------
 with tab_regime:
-    with st.container(border=True):                     # card around the chart
+    with st.container(border=True, key='card_correlation'):  # card around the chart
         st.subheader(f"Rolling {params['corr_window']}-day SPY–IEI correlation and risk parity periods")
-        fig, ax = plt.subplots(figsize=(11, 4.5))
-        shade_rp_periods(ax)
-        ax.plot(df['corr'], color=C_BLUE_DARK, linewidth=1.5)
-        ax.axhline(params['threshold'], linestyle='--', color=C_BLUE_MID, linewidth=1.5)
-        ax.axhline(0, color=C_BLUE_LIGHT, linewidth=0.8)
-        style_axes(ax, 'Correlation')
-        ax.legend(handles=[plt.Line2D([], [], color=C_BLUE_DARK, linewidth=1.5,
-                                      label=f"Correlation ({params['corr_window']} days)"),
-                           plt.Line2D([], [], color=C_BLUE_MID, linestyle='--', linewidth=1.5,
-                                      label=f"Switch threshold ({params['threshold']:.2f})"),
-                           Patch(facecolor=C_BAND, edgecolor=C_BLUE_LIGHT, label='In risk parity')],
-                  frameon=False, loc='upper left')
-        show(fig)
+        if INTERACTIVE:  # Altair version (charts_interactive.py)
+            st.altair_chart(ci.correlation_chart(df, params['threshold'], params['corr_window'], s.rp_periods(df)), width='stretch')
+        else:  # original matplotlib chart
+            fig, ax = plt.subplots(figsize=(11, 4.5))
+            shade_rp_periods(ax)
+            ax.plot(df['corr'], color=C_BLUE_DARK, linewidth=1.5)
+            ax.axhline(params['threshold'], linestyle='--', color=C_BLUE_MID, linewidth=1.5)
+            ax.axhline(0, color=C_BLUE_LIGHT, linewidth=0.8)
+            style_axes(ax, 'Correlation')
+            ax.legend(handles=[plt.Line2D([], [], color=C_BLUE_DARK, linewidth=1.5,
+                                          label=f"Correlation ({params['corr_window']} days)"),
+                               plt.Line2D([], [], color=C_BLUE_MID, linestyle='--', linewidth=1.5,
+                                          label=f"Switch threshold ({params['threshold']:.2f})"),
+                               Patch(facecolor=C_BAND, edgecolor=C_BLUE_LIGHT, label='In risk parity')],
+                      frameon=False, loc='upper left')
+            show(fig)
 
     # Regime statistics (no deltas: there is nothing to compare them with)
     r1, r2, r3, r4 = st.columns(4)
@@ -456,23 +578,26 @@ with tab_regime:
                     else 'The strategy never entered risk parity.'))
 
     # Portfolio weights over time: shows when (and how much) leverage is used
-    with st.container(border=True):                     # card around the chart
+    with st.container(border=True, key='card_weights'):  # card around the chart
         st.subheader('Portfolio weights and gross exposure')
         # Stacked areas: SPY at the bottom, IEI on top, so the top edge is the gross exposure
         # (SPY + IEI). Everything above the dashed line at 1 is borrowed (leverage).
         gross_exposure = df['w_spy'] + df['w_iei']
-        fig, ax = plt.subplots(figsize=(11, 4.5))
-        shade_rp_periods(ax)
-        ax.stackplot(df.index, df['w_spy'], df['w_iei'], colors=[C_BLUE_DARK, C_BLUE_LIGHT],
-                     labels=['SPY weight (equity)', 'IEI weight (bonds)'], linewidth=0)
-        ax.axhline(1, color='midnightblue', linestyle='--', linewidth=1.2,
-                   label='Capital (1×): above = leverage')
-        style_axes(ax, 'Weight (× capital)')
-        handles, _ = ax.get_legend_handles_labels()
-        ax.legend(handles=handles + [Patch(facecolor=C_BAND, edgecolor=C_BLUE_LIGHT, label='In risk parity')],
-                  frameon=False, loc='upper center', bbox_to_anchor=(0.5, -0.1), ncol=4)   # below the plot
-        ax.set_ylim(0, max(params['max_lev'], gross_exposure.max()) * 1.05)
-        show(fig)
+        if INTERACTIVE:  # Altair version (charts_interactive.py)
+            st.altair_chart(ci.weights_chart(df, s.rp_periods(df)), width='stretch')
+        else:  # original matplotlib chart
+            fig, ax = plt.subplots(figsize=(11, 4.5))
+            shade_rp_periods(ax)
+            ax.stackplot(df.index, df['w_spy'], df['w_iei'], colors=[C_BLUE_DARK, C_BLUE_LIGHT],
+                         labels=['SPY weight (equity)', 'IEI weight (bonds)'], linewidth=0)
+            ax.axhline(1, color='midnightblue', linestyle='--', linewidth=1.2,
+                       label='Capital (1×): above = leverage')
+            style_axes(ax, 'Weight (× capital)')
+            handles, _ = ax.get_legend_handles_labels()
+            ax.legend(handles=handles + [Patch(facecolor=C_BAND, edgecolor=C_BLUE_LIGHT, label='In risk parity')],
+                      frameon=False, loc='upper center', bbox_to_anchor=(0.5, -0.1), ncol=4)   # below the plot
+            ax.set_ylim(0, max(params['max_lev'], gross_exposure.max()) * 1.05)
+            show(fig)
         st.caption(f"Weights decided at each day's close (they earn the next day's return). The top edge of the "
                    f"two areas is the gross exposure (SPY + IEI). In the static regime the weights are fixed at "
                    f"{100 * params['w_spy_static']:.0f}% SPY / {100 * params['w_iei_static']:.0f}% IEI; in risk "
@@ -617,33 +742,36 @@ with tab_mc:
                   help='Share of scenarios that end below the initial $1.')
 
         # Fan chart (matplotlib, like the other charts)
-        with st.container(border=True):                     # card around the chart
-            months = np.arange(H + 1)
-            p5, p25, p50, p75, p95 = mc_res['bands']
-            fig, ax = plt.subplots(figsize=(11, 5))
-            for path in mc_res['sample_paths']:             # 50 individual scenarios
-                ax.plot(months, path, color=C_BLUE_LIGHT, linewidth=0.6)
-            ax.fill_between(months, p5, p95, color=C_STRAT, alpha=0.15, linewidth=0)
-            ax.fill_between(months, p25, p75, color=C_STRAT, alpha=0.3, linewidth=0)
-            ax.plot(months, p50, color=C_STRAT, linewidth=2.5)
-            ax.axhline(1, color='black', linestyle=':', linewidth=1.2)
-            ax.set_title(f"Monte Carlo simulation of the strategy: {mc_res['n_sim']:,} scenarios "
-                         f"over {H} months (50 shown)")
-            ax.set_xlabel('Month')
-            ax.set_ylabel('Value of $1 invested')
-            ax.set_xlim(0, H)
-            ax.grid(True, color='#e6e6e6', linewidth=0.8)   # same quiet grid and frame as style_axes()
-            ax.set_axisbelow(True)
-            for side in ('top', 'right'):
-                ax.spines[side].set_visible(False)
-            ax.legend(handles=[
-                plt.Line2D([], [], color=C_BLUE_LIGHT, linewidth=1, label='Simulated paths (50 shown)'),
-                Patch(facecolor=C_STRAT, alpha=0.15, label='5th–95th percentile'),
-                Patch(facecolor=C_STRAT, alpha=0.3, label='25th–75th percentile'),
-                plt.Line2D([], [], color=C_STRAT, linewidth=2.5, label='Median'),
-                plt.Line2D([], [], color='black', linestyle=':', linewidth=1.2, label='Initial capital'),
-            ], frameon=False, loc='upper left')
-            show(fig)
+        with st.container(border=True, key='card_monte_carlo'):  # card around the chart
+            if INTERACTIVE:  # Altair version (charts_interactive.py)
+                st.altair_chart(ci.monte_carlo_chart(mc_res['bands'], mc_res['sample_paths'], mc_res['n_sim'], H), width='stretch')
+            else:  # original matplotlib chart
+                months = np.arange(H + 1)
+                p5, p25, p50, p75, p95 = mc_res['bands']
+                fig, ax = plt.subplots(figsize=(11, 5))
+                for path in mc_res['sample_paths']:             # 50 individual scenarios
+                    ax.plot(months, path, color=C_BLUE_LIGHT, linewidth=0.6)
+                ax.fill_between(months, p5, p95, color=C_STRAT, alpha=0.15, linewidth=0)
+                ax.fill_between(months, p25, p75, color=C_STRAT, alpha=0.3, linewidth=0)
+                ax.plot(months, p50, color=C_STRAT, linewidth=2.5)
+                ax.axhline(1, color='black', linestyle=':', linewidth=1.2)
+                ax.set_title(f"Monte Carlo simulation of the strategy: {mc_res['n_sim']:,} scenarios "
+                             f"over {H} months (50 shown)")
+                ax.set_xlabel('Month')
+                ax.set_ylabel('Value of $1 invested')
+                ax.set_xlim(0, H)
+                ax.grid(True, color='#e6e6e6', linewidth=0.8)   # same quiet grid and frame as style_axes()
+                ax.set_axisbelow(True)
+                for side in ('top', 'right'):
+                    ax.spines[side].set_visible(False)
+                ax.legend(handles=[
+                    plt.Line2D([], [], color=C_BLUE_LIGHT, linewidth=1, label='Simulated paths (50 shown)'),
+                    Patch(facecolor=C_STRAT, alpha=0.15, label='5th–95th percentile'),
+                    Patch(facecolor=C_STRAT, alpha=0.3, label='25th–75th percentile'),
+                    plt.Line2D([], [], color=C_STRAT, linewidth=2.5, label='Median'),
+                    plt.Line2D([], [], color='black', linestyle=':', linewidth=1.2, label='Initial capital'),
+                ], frameon=False, loc='upper left')
+                show(fig)
             st.caption(f"**How to read this.** Each thin line is one possible path of $1 over {H} months, "
                        f"built from {mc_res['pool_size']} historical months ({mc_res['scenario']}). "
                        "The thick coral line is the median scenario; the darker band contains the middle "

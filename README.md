@@ -1,5 +1,13 @@
 # Correlation-Switch Risk Parity (SPY & IEI)
 
+> **Branch `dashboard-design`: "Dashboard" edition of the app.** Same calculations and same content as
+> the main app (branch `main`), with a different design: dark navy sidebar, header band, white cards on
+> a light grey canvas, segmented tab bar, coral as the single accent colour. A **Chart style** switch at
+> the top shows either the original matplotlib charts (**Notebook**, identical to the course notebook,
+> default) or interactive versions of the same charts (**Interactive**: hover values, zoom with the mouse
+> wheel, clickable legend), built with Altair in `charts_interactive.py`. Deployed as a separate
+> Streamlit app from this branch.
+
 An interactive Streamlit app that backtests a two-asset strategy that switches between a static 60/40
 portfolio and a levered risk parity portfolio, depending on the stock–bond correlation. You can change
 every parameter in the sidebar and see the effect on performance, drawdowns, regime switches,
@@ -48,6 +56,7 @@ simulation, not a forecast.
 |---|---|
 | `strategy.py` | Pure functions: data download, signal, weights, backtest, metrics, drawdowns (no Streamlit code) |
 | `app.py` | Streamlit interface; imports from `strategy.py` |
+| `charts_interactive.py` | Interactive (Altair) versions of the charts, used by the "Interactive" chart style |
 | `check_backtest.py` | Runs the backtest with the default parameters without Streamlit and prints the headline numbers |
 | `check_monte_carlo.py` | Runs the Monte Carlo with the defaults and checks the vectorised version against a loop |
 | `requirements.txt` | Python dependencies (pinned versions) |

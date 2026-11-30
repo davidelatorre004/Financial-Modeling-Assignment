@@ -1,9 +1,23 @@
-# Streamlit theme: matches the chart palette (blue shades; coral is reserved for the net strategy).
-# base = "light" keeps the app light even when the viewer's system uses dark mode,
-# so the white matplotlib charts never sit on a dark page.
+# Streamlit theme - "Dashboard" design (dark navy sidebar, light grey canvas, white cards).
+# Coral is the single accent colour: it is also the colour of the net strategy in every chart.
+# The main area stays light so the white matplotlib charts ("Notebook" chart style) sit naturally
+# inside white cards.
 [theme]
 base = "light"
-primaryColor = "#4682B4"              # steelblue: sliders, buttons, selected tab
-backgroundColor = "#FFFFFF"           # page background
-secondaryBackgroundColor = "#F0F8FF"  # aliceblue: sidebar, table headers, widgets
-textColor = "#1F2A37"                 # dark slate text
+primaryColor = "#E8673F"                  # coral accent (slightly deeper than 'coral' for readable white text)
+backgroundColor = "#FFFFFF"               # white: charts, tables and inputs (the grey canvas is set in app.py CSS)
+secondaryBackgroundColor = "#E9EDF3"      # widgets, table headers
+textColor = "#1B2433"                     # near-black navy
+borderColor = "#E1E6EE"
+baseRadius = "0.75rem"
+buttonRadius = "0.6rem"
+dataframeHeaderBackgroundColor = "#F1F4F8"
+metricValueFontWeight = 600
+headingFontWeights = [700, 650, 600, 600, 600, 600]
+
+[theme.sidebar]
+backgroundColor = "#14213D"               # dark navy sidebar
+secondaryBackgroundColor = "#1E2D4F"      # widgets inside the sidebar
+textColor = "#E8EDF5"
+primaryColor = "#FF8A5C"                  # coral, brighter on dark background
+borderColor = "#2A3B5F"
